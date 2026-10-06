@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use pyo3::prelude::*;
 use pyo3::exceptions::{PyException, PyRuntimeError, PyTypeError, PyValueError};
-use pyo3::types::{PyAny};
+use pyo3::types::{PyAny, PyDict};
 
 use crate::tokens::{ParamKey, ParamVal};
 use crate::tokens::ParamKeyHashMapExt;
@@ -1400,8 +1400,27 @@ pub fn parse(
 }
 
 #[pyfunction]
+#[pyo3(signature = (cfgdict, node, prev_indent=None, defaults=true, expand_defaults=None))]
+pub fn parse_dict(
+    cfgdict: &Bound<'_, PyDict>,
+    node: Node,
+    prev_indent: Option<usize>,
+    defaults: bool,
+    expand_defaults: Option<Vec<String>>,
+) -> PyResult<Node> {
+    let mut content = String::new();
+    for (key, value) in cfgdict.iter() {
+        content.push_str(key.str()?.to_str()?);
+        content.push_str(" = ");
+        content.push_str(value.str()?.to_str()?);
+        content.push('\n');
+    }
+    parse_str(content, node, prev_indent, defaults, expand_defaults)
+}
+
+#[pyfunction]
 #[pyo3(signature = (cfgstr, node, prev_indent=None, defaults=true, expand_defaults=None))]
-pub fn parse_string(
+pub fn parse_str(
     cfgstr: String,
     node: Node,
     prev_indent: Option<usize>,
@@ -1449,11 +1468,18 @@ impl Tree {
         self.root.children.is_empty() && self.root.content.is_empty()
     }
 
-    #[pyo3(signature = (cfgstr, defaults=false, expand_defaults=None))]
-    pub fn parse_string(&self, cfgstr: String, defaults: bool, expand_defaults: Option<Vec<String>>) -> PyResult<Self> {
+    #[pyo3(signature = (cfgdict, defaults=false, expand_defaults=None))]
+    pub fn parse_dict(&self, cfgdict: &Bound<'_, PyDict>, defaults: bool, expand_defaults: Option<Vec<String>>) -> PyResult<Self> {
         let mut node = self.root.as_ref().clone();
         node.filename = "<string>".to_string();
-        Ok(Self { root: Rc::new(parse_string(cfgstr, node, None, defaults, expand_defaults)?) })
+        Ok(Self { root: Rc::new(parse_dict(cfgdict, node, None, defaults, expand_defaults)?) })
+    }
+
+    #[pyo3(signature = (cfgstr, defaults=false, expand_defaults=None))]
+    pub fn parse_str(&self, cfgstr: String, defaults: bool, expand_defaults: Option<Vec<String>>) -> PyResult<Self> {
+        let mut node = self.root.as_ref().clone();
+        node.filename = "<string>".to_string();
+        Ok(Self { root: Rc::new(parse_str(cfgstr, node, None, defaults, expand_defaults)?) })
     }
 
     #[pyo3(signature = (cfgfile, defaults=false, expand_defaults=None))]
@@ -2510,7 +2536,7 @@ mod tests {
 
     #[test]
     fn test_advance_stops_at_dict() {
-        let root = parse_string(
+        let root = parse_str(
             "variants:\n    - first:\n    - rejected:\n        only missing\n    - last:\n".to_string(),
             Node::new(), None, false, None,
         ).unwrap();
@@ -2528,7 +2554,7 @@ mod tests {
 
     #[test]
     fn test_advance_stops_at_join() {
-        let root = parse_string(
+        let root = parse_str(
             "variants:\n    - a:\n    - b:\njoin a b\n".to_string(),
             Node::new(), None, false, None,
         ).unwrap();
@@ -2542,7 +2568,7 @@ mod tests {
 
     #[test]
     fn test_advance_continues_and_exhausts_join() {
-        let root = parse_string(
+        let root = parse_str(
             "variants:\n    - a:\n    - b:\nvariants:\n    - joined:\n        join a b\n    - plain:\n".to_string(),
             Node::new(), None, false, None,
         ).unwrap();
@@ -2632,7 +2658,7 @@ mod tests {
     #[test]
     fn test_next_dict_reuses_join_predicts() {
         // two join pre-dicts with two alternatives each exercise cache reuse and replacement
-        let root = parse_string(
+        let root = parse_str(
             "variants:\n    - x:\n    - y:\nvariants:\n    - a:\n    - b:\njoin a b\n".to_string(),
             Node::new(), None, false, None,
         ).unwrap();
@@ -2682,7 +2708,7 @@ mod tests {
             (ContentType::Node(Rc::new(Node::new())), true),
             (ContentType::String("invalid dictionary content".to_string()), false),
         ] {
-            let root = parse_string(
+            let root = parse_str(
                 "variants:\n    - a:\n    - b:\njoin a b\n".to_string(),
                 Node::new(), None, false, None,
             ).unwrap();
@@ -2723,7 +2749,7 @@ mod tests {
 
     #[test]
     fn test_pre_dict_failed_case_reuse() {
-        let node = Rc::new(parse_string(
+        let node = Rc::new(parse_str(
             "only test2\n".to_string(), Node::new(), None, false, None,
         ).unwrap());
         let mut failed = PreDict::default();
@@ -2753,7 +2779,7 @@ mod tests {
 
     #[test]
     fn test_tree_traversal_and_further_parsing() {
-        let ast = Tree::new(None).parse_string(
+        let ast = Tree::new(None).parse_str(
             "variants:\n    - a:\n    - b:\n".to_string(), false, None,
         ).unwrap();
         let common = &ast.root.children[0].children[0];
@@ -2769,8 +2795,9 @@ mod tests {
         for (original, shared) in pre_dict.branch.iter().zip(&copied.branch) {
             assert!(Rc::ptr_eq(original, shared));
         }
-        let extended = ast.parse_string("extra = value\n".to_string(), false, None).unwrap();
+        let extended = ast.parse_str("extra = value\n".to_string(), false, None).unwrap();
         assert!(!Rc::ptr_eq(&ast.root, &extended.root));
         assert!(Rc::ptr_eq(&ast.root.children[0], &extended.root.children[0]));
     }
+
 }

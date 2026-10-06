@@ -52,6 +52,15 @@ if __name__ == "__main__":
         '%prog tests.cfg "only my_set" "no qcow2"'
     )
     parser.add_option(
+        "-D",
+        "--dict",
+        dest="extra_dicts",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Dictionary assignment to parse after all extra code (repeatable)",
+    )
+    parser.add_option(
         "-v",
         "--verbose",
         dest="debug",
@@ -112,6 +121,13 @@ if __name__ == "__main__":
     if not args:
         parser.error("filename required")
 
+    extra_dicts = []
+    for assignment in options.extra_dicts:
+        key, separator, value = assignment.partition("=")
+        if not separator or not key.strip():
+            parser.error("--dict expected KEY=VALUE with a nonempty key")
+        extra_dicts.append({key.strip(): value})
+
     if options.debug:
         LOG.setLevel(logging.DEBUG)
 
@@ -122,7 +138,9 @@ if __name__ == "__main__":
         args[0], defaults=options.defaults, expand_defaults=expand, debug=options.debug
     )
     for s in args[1:]:
-        c.parse_string(s)
+        c.parse_str(s)
+    for cfgdict in extra_dicts:
+        c.parse_dict(cfgdict)
 
     if options.debug:
         print(c.node.dump(0, True))

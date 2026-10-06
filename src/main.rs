@@ -7,8 +7,10 @@ use std::rc::Rc;
 
 use clap::{Arg, ArgAction, Command};
 use hashbrown::HashMap;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
-use cartconf::{parse_file, parse_string, Node, PreDict};
+use cartconf::{parse_dict, parse_str, parse_file, Node, PreDict};
 use cartconf::{ParamKey, ParamKeyHashMapExt, ParamVal};
 
 /// Print a dictionary in the default mode
@@ -83,6 +85,15 @@ fn print_dict_repr(out: &mut impl Write, d: &HashMap<ParamKey, ParamVal>) -> io:
     writeln!(out, "    {{{}}},", items.join(", "))
 }
 
+fn parse_assignment(value: &str) -> Result<(String, String), String> {
+    match value.split_once('=') {
+        Some((key, value)) if !key.trim().is_empty() => {
+            Ok((key.trim().to_string(), value.to_string()))
+        }
+        _ => Err("expected KEY=VALUE with a nonempty key".to_string()),
+    }
+}
+
 fn main() {
     let matches = Command::new("cartconf")
         .version(env!("CARGO_PKG_VERSION"))
@@ -103,6 +114,15 @@ fn main() {
                 .num_args(1..)
                 .last(true)
                 .index(2),
+        )
+        .arg(
+            Arg::new("extra_dicts")
+                .short('D')
+                .long("dict")
+                .help("Dictionary assignment to parse after all extra code (repeatable)")
+                .value_name("KEY=VALUE")
+                .value_parser(parse_assignment)
+                .action(ArgAction::Append),
         )
         .arg(
             Arg::new("verbose")
@@ -175,10 +195,15 @@ fn main() {
     } else {
         Vec::new()
     };
+    let extra_dicts: Vec<(String, String)> = matches
+        .get_many::<(String, String)>("extra_dicts")
+        .map(|values| values.cloned().collect())
+        .unwrap_or_default();
 
     if let Err(err) = run_parser(
         filename,
         &extra_strings,
+        &extra_dicts,
         defaults,
         &expand,
         verbose,
@@ -196,6 +221,7 @@ fn main() {
 fn run_parser(
     filename: &str,
     extra_strings: &[String],
+    extra_dicts: &[(String, String)],
     defaults: bool,
     expand_defaults: &[String],
     debug: bool,
@@ -206,34 +232,40 @@ fn run_parser(
 ) -> Result<(), String> {
     pyo3::Python::initialize();
     let mut node = Node::default();
+    let expand_defaults = if expand_defaults.is_empty() {
+        None
+    } else {
+        Some(expand_defaults.to_vec())
+    };
 
     node = parse_file(
         filename.to_string(),
         node,
         None,
         defaults,
-        if expand_defaults.is_empty() {
-            None
-        } else {
-            Some(expand_defaults.to_vec())
-        },
+        expand_defaults.clone(),
     )
     .map_err(|e| e.to_string())?;
 
     for extra in extra_strings {
-        node = parse_string(
+        node = parse_str(
             extra.clone(),
             node,
             None,
             defaults,
-            if expand_defaults.is_empty() {
-                None
-            } else {
-                Some(expand_defaults.to_vec())
-            },
+            expand_defaults.clone(),
         )
         .map_err(|e| e.to_string())?;
     }
+
+    node = Python::attach(|py| -> PyResult<Node> {
+        for (key, value) in extra_dicts {
+            let cfgdict = PyDict::new(py);
+            cfgdict.set_item(key, value)?;
+            node = parse_dict(&cfgdict, node, None, defaults, expand_defaults.clone())?;
+        }
+        Ok(node)
+    }).map_err(|e| e.to_string())?;
 
     if debug {
         println!("{}", node.dump(0, true));

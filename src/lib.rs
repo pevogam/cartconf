@@ -7,7 +7,7 @@ mod lexer;
 mod filters;
 mod parser;
 
-pub use parser::{parse_file, parse_string, Label, Node, PreDict, Tree};
+pub use parser::{parse_dict, parse_str, parse_file, Label, Node, PreDict, Tree};
 pub use tokens::{ParamKey, ParamKeyHashMapExt, ParamVal};
 
 /// Parse parametric dictionaries from a configuration file and/or string.
@@ -19,7 +19,7 @@ pub fn parse_dicts(
     defaults: bool,
     expand_defaults: Option<Vec<String>>,
 ) -> PyResult<Vec<HashMap<tokens::ParamKey, tokens::ParamVal>>> {
-    use crate::parser::{Node, PreDict, parse_file, parse_string};
+    use crate::parser::{Node, PreDict, parse_str, parse_file};
     use crate::tokens::{ParamKey, ParamVal};
 
     let mut node = Node::default();
@@ -29,7 +29,7 @@ pub fn parse_dicts(
         )?;
     }
     if !cfgstr.is_empty() {
-        node = parse_string(
+        node = parse_str(
             cfgstr, node, prev_indent, defaults, expand_defaults
         )?;
     }
@@ -68,7 +68,8 @@ fn cartconf(m: &Bound<'_, PyModule>) -> PyResult<()> {
     parser_module.add_class::<parser::Label>()?;
     parser_module.add_class::<parser::Node>()?;
     parser_module.add_class::<parser::Tree>()?;
-    parser_module.add_function(wrap_pyfunction!(parser::parse_string, m)?)?;
+    parser_module.add_function(wrap_pyfunction!(parser::parse_dict, m)?)?;
+    parser_module.add_function(wrap_pyfunction!(parser::parse_str, m)?)?;
     parser_module.add_function(wrap_pyfunction!(parser::parse_file, m)?)?;
     parser_module.add_class::<parser::PreDict>()?;
     parser_module.add("ParserError", m.py().get_type::<parser::ParserError>())?;
