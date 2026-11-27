@@ -172,40 +172,6 @@ class Parser(object):
         self._steps += ((kind, history),)
         self._cache_keys += (key,)
 
-    def only_filter(self, variant: str) -> None:
-        """
-        Apply a only filter programmatically and keep track of it.
-
-        Equivalent to parse a "only variant" line.
-
-        :param variant: variant name to filter with
-        """
-        string = "only %s" % variant
-        self.parse_str(string)
-
-    def no_filter(self, variant: str) -> None:
-        """
-        Apply a no filter programmatically and keep track of it.
-
-        Equivalent to parse a "no variant" line.
-
-        :param variant: variant name to filter with
-        """
-        string = "no %s" % variant
-        self.parse_str(string)
-
-    def assign(self, key: str, value: str) -> None:
-        """
-        Apply an assignment programmatically and keep track of it.
-
-        Equivalent to parse a "key = value" line.
-
-        :param key: key to assign to
-        :param value: value to assign
-        """
-        string = "%s = %s" % (key, value)
-        self.parse_str(string)
-
     def get_dicts_gen(
         self,
         skipdups: bool = True,

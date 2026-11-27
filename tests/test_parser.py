@@ -1433,7 +1433,7 @@ class ParserTest(unittest.TestCase):
         self.assertIsNone(self.parser.filename)
 
     def test_parsing_steps(self):
-        """Record successful inputs in order, including constructor and helpers."""
+        """Record successful inputs in order, including the constructor."""
         self.assertEqual(self.parser.steps, ())
         with tempfile.TemporaryDirectory() as directory:
             included = os.path.join(directory, "included.cfg")
@@ -1446,16 +1446,16 @@ class ParserTest(unittest.TestCase):
         # Includes belong to the file step, not separate top-level calls.
         parsed.parse_str("value = initial\n")
         parsed.parse_dict({"value": "dictionary"})
-        parsed.only_filter("a")
-        parsed.no_filter("b")
-        parsed.assign("value", "final")
+        parsed.parse_str("only a")
+        parsed.parse_str("no b")
+        parsed.parse_dict({"value": "final"})
         self.assertEqual(parsed.steps, (
             ("file", filename),
             ("str", "value = initial\n"),
             ("dict", "value = dictionary\n"),
             ("str", "only a"),
             ("str", "no b"),
-            ("str", "value = final"),
+            ("dict", "value = final\n"),
         ))
         self.assertEqual(next(parsed.get_dicts_gen())["value"], "final")
         with self.assertRaises(AttributeError):
@@ -1489,8 +1489,8 @@ class ParserTest(unittest.TestCase):
         left.expand_defaults.append("left")
         self.assertEqual(base.expand_defaults, ["base"])
         self.assertEqual(right.expand_defaults, ["base"])
-        left.only_filter("a")
-        right.only_filter("b")
+        left.parse_str("only a")
+        right.parse_str("only b")
         self.assertEqual(left.steps, base.steps + (("str", "only a"),))
         self.assertEqual(right.steps, base.steps + (("str", "only b"),))
         self.assertEqual([d["name"] for d in base.get_dicts_gen()], ["a", "b"])

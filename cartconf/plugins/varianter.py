@@ -149,14 +149,15 @@ class CartConf(Parser, Varianter):
 
         only_filters = config.get("cartconf.only")
         for only_filter in only_filters:
-            self.only_filter(only_filter)
+            self.parse_str("only " + only_filter)
 
         no_filters = config.get("cartconf.no")
         for no_filter in no_filters:
-            self.no_filter(no_filter)
+            self.parse_str("no " + no_filter)
 
         for overwrite in config.get("cartconf.overwrite"):
-            self.assign(*overwrite.split("="))
+            key, value = overwrite.split("=", 1)
+            self.parse_dict({key: value})
 
     def __iter__(self) -> Generator[dict[str, str], None, None]:
         """
@@ -169,7 +170,7 @@ class CartConf(Parser, Varianter):
 
         :returns: generator of variants
         """
-        for d in self.get_dicts():
+        for d in self.get_dicts_gen():
             yield {
                 "variant_id": d["name"],
                 "variant": TreeNode(d["name"], d),
@@ -178,7 +179,7 @@ class CartConf(Parser, Varianter):
 
     def __len__(self) -> int:
         """Report number of variants."""
-        return len(list(self.get_dicts()))
+        return len(list(self.get_dicts_gen()))
 
     def to_str(self, summary: int, variants: int, **kwargs) -> str:
         """
@@ -193,7 +194,7 @@ class CartConf(Parser, Varianter):
         :returns: string representation of the variants
         """
         output = ""
-        for i, d in enumerate(self.get_dicts()):
+        for i, d in enumerate(self.get_dicts_gen()):
             if summary > 0:
                 output += "dict %4d:  %s" % (i + 1, d["name"]) + "\n"
             else:
