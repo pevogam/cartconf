@@ -10,7 +10,10 @@ import subprocess
 import collections
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 # simple magic for using scripts within a source tree
 basedir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1431,6 +1434,76 @@ class ParserTest(unittest.TestCase):
         self.assertFalse(self.parser.defaults)
         self.assertEqual(self.parser.expand_defaults, [])
         self.assertIsNone(self.parser.filename)
+
+    def test_input_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, "base.cfg")
+            with open(filename, "w") as handle:
+                handle.write("value = file\n")
+            parsed = parser.Parser(filename)
+        parsed.parse_str("value = string\nextra = retained\n")
+        parsed.parse_dict({"value": "dictionary"})
+        self.assertEqual(
+            str(parsed),
+            "Parsing parameters with the following configuration:\n"
+            f"\tParsed file:\n\t\t{filename}\n"
+            "\tParsed string:\n\t\tvalue = string\n\t\textra = retained\n"
+            "\tParsed dictionary:\n\t\tvalue = dictionary\n",
+        )
+
+    def test_iter_params(self):
+        self.parser.parse_str("variants:\n    - a:\n    - b:\n")
+        self.assertEqual(
+            list(self.parser.iter_params()), list(self.parser.get_dicts_gen())
+        )
+
+    def test_get_params(self):
+        self.parser.parse_str("variants:\n    - a:\n    - b:\n")
+        self.assertIs(type(self.parser.get_params()), dict)
+        self.assertEqual(self.parser.get_params()["name"], "a")
+        self.assertEqual(self.parser.get_params(dict_index=1)["name"], "b")
+        for dict_index in (-1, 2):
+            with self.subTest(dict_index=dict_index):
+                with self.assertRaises(ValueError):
+                    self.parser.get_params(dict_index=dict_index)
+        selected = self.parser.get_params()
+        selected["extra"] = "detached"
+        self.assertNotIn("extra", self.parser.get_params())
+
+    def test_get_params_single_traversal(self):
+        self.parser.parse_str("variants:\n    - a:\n    - b:\n")
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose), redirect_stdout(StringIO()):
+                with mock.patch.object(
+                    parser.Parser, "get_dicts_gen", autospec=True,
+                    side_effect=parser.Parser.get_dicts_gen,
+                ) as get_dicts:
+                    params = self.parser.get_params(dict_index=1, verbose=verbose)
+                self.assertEqual(params["name"], "b")
+                get_dicts.assert_called_once()
+
+    def test_params_empty_product(self):
+        empty = parser.Parser()
+        self.parser.parse_str("variants:\n    - a:\nonly missing\n")
+        for parsed in (empty, self.parser):
+            self.assertEqual(list(parsed.get_dicts_gen()), [])
+            with self.assertRaises(parser.EmptyCartesianProduct):
+                next(parsed.iter_params())
+            for verbose in (False, True):
+                for dict_index in (0, 1, -1):
+                    with self.subTest(verbose=verbose, dict_index=dict_index):
+                        with self.assertRaises(parser.EmptyCartesianProduct) as error:
+                            parsed.get_params(dict_index=dict_index, verbose=verbose)
+                        self.assertIn(str(parsed), str(error.exception))
+
+    def test_get_params_verbose(self):
+        self.parser.parse_str("variants:\n    - a:\n    - b:\n")
+        output = StringIO()
+        with redirect_stdout(output), self.assertLogs(parser.LOG, level="DEBUG") as logs:
+            params = self.parser.get_params(dict_index=1, verbose=True)
+        self.assertEqual(params["name"], "b")
+        self.assertEqual(output.getvalue(), "dict    1:  a\ndict    2:  b\n")
+        self.assertIn(str(self.parser), logs.output[0])
 
     def test_parsing_steps(self):
         """Record successful inputs in order, including the constructor."""

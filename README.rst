@@ -188,6 +188,14 @@ machine:
   a fresh ``PreDict`` and can interleave with others; further parsing leaves its
   snapshot unchanged.
 
+  ``iter_params()`` yields the same dictionaries, raising
+  ``cartconf.parser.EmptyCartesianProduct`` when no variant exists.
+  ``get_params(dict_index=0, verbose=False)`` selects one dictionary by its
+  zero-based index and raises ``ValueError`` if that index is unavailable.
+  With ``verbose=True`` it prints every variant's short name in a single
+  traversal while retaining the requested selection. Both methods return
+  ordinary Python dictionaries. ``str(parser)`` describes its parsing inputs.
+
   ``parse_dict(parameters)``, ``parse_str(text)`` and ``parse_file(path)``
   parse immediately, in the order called. The Python wrapper snapshots dictionary
   entries for caching and forwards them to Rust, where they become
