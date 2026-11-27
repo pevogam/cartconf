@@ -1408,14 +1408,8 @@ pub fn parse_dict(
     defaults: bool,
     expand_defaults: Option<Vec<String>>,
 ) -> PyResult<Node> {
-    let mut content = String::new();
-    for (key, value) in cfgdict.iter() {
-        content.push_str(key.str()?.to_str()?);
-        content.push_str(" = ");
-        content.push_str(value.str()?.to_str()?);
-        content.push('\n');
-    }
-    parse_str(content, node, prev_indent, defaults, expand_defaults)
+    let mut new_lexer = Lexer::from_dict(cfgdict)?;
+    parse(&mut new_lexer, node, prev_indent, defaults, expand_defaults)
 }
 
 #[pyfunction]

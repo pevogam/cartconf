@@ -7,6 +7,7 @@ use regex::Regex;
 
 use pyo3::prelude::*;
 use pyo3::exceptions::PyException;
+use pyo3::types::PyDict;
 
 use crate::tokens::{TokenKind, Tokens};
 
@@ -55,16 +56,7 @@ impl Reader {
             (lb, None) => lb,
         });
         for (linenum, line) in content_lines.enumerate() {
-            let line = line.trim_end().replace('\t', "    ");
-            let stripped_line = line.trim_start();
-            let indent = line.len() - stripped_line.len();
-            if stripped_line.is_empty()
-                || stripped_line.starts_with('#')
-                || stripped_line.starts_with("//")
-            {
-                continue;
-            }
-            lines.push((stripped_line.to_string(), indent, linenum + 1));
+            Self::push_line(&mut lines, line, linenum + 1);
         }
 
         Ok(Reader {
@@ -94,6 +86,34 @@ impl Reader {
         if !line.is_empty() {
             self.stored_line = Some((line.to_string(), indent, linenum));
         }
+    }
+}
+
+impl Reader {
+    fn push_line(lines: &mut Vec<(String, usize, usize)>, line: &str, linenum: usize) {
+        let line = line.trim_end().replace('\t', "    ");
+        let stripped_line = line.trim_start();
+        let indent = line.len() - stripped_line.len();
+        if !stripped_line.is_empty()
+            && !stripped_line.starts_with('#')
+            && !stripped_line.starts_with("//")
+        {
+            lines.push((stripped_line.to_string(), indent, linenum));
+        }
+    }
+
+    fn from_dict(cfgdict: &Bound<'_, PyDict>) -> PyResult<Self> {
+        let mut lines = Vec::with_capacity(cfgdict.len());
+        let mut linenum = 0;
+        for (key, value) in cfgdict.iter() {
+            // Normalize one assignment at a time, without joining the whole dictionary.
+            let assignment = format!("{} = {}\n", key.str()?.to_str()?, value.str()?.to_str()?);
+            for line in assignment.lines() {
+                linenum += 1;
+                Self::push_line(&mut lines, line, linenum);
+            }
+        }
+        Ok(Self { filename: "<string>".to_string(), lines, stored_line: None })
     }
 }
 
@@ -181,21 +201,12 @@ impl Lexer {
     #[pyo3(signature = (content=None, filename=None))]
     pub fn new(content: Option<&str>, filename: Option<&str>) -> io::Result<Self> {
         let reader = Reader::new(content, filename)?;
-        let filename = reader.filename.clone();
-        Ok(Lexer {
-            reader,
-            filename,
-            line: None,
-            linenum: None,
-            ignore_white: false,
-            rest_as_string: false,
-            prev_indent: None,
-            token_queue: VecDeque::new(),
-            pos : 0,
-            char_buffer : String::new(),
-            oper_buffer : String::new(),
-            kind : LineKind::Unknown,
-        })
+        Ok(Self::from_reader(reader))
+    }
+
+    #[staticmethod]
+    pub fn from_dict(cfgdict: &Bound<'_, PyDict>) -> PyResult<Self> {
+        Ok(Self::from_reader(Reader::from_dict(cfgdict)?))
     }
 
     pub fn restart(&mut self) {
@@ -607,6 +618,24 @@ impl Lexer {
 
 }
 impl Lexer {
+    fn from_reader(reader: Reader) -> Self {
+        let filename = reader.filename.clone();
+        Self {
+            reader,
+            filename,
+            line: None,
+            linenum: None,
+            ignore_white: false,
+            rest_as_string: false,
+            prev_indent: None,
+            token_queue: VecDeque::new(),
+            pos : 0,
+            char_buffer : String::new(),
+            oper_buffer : String::new(),
+            kind : LineKind::Unknown,
+        }
+    }
+
     /// Get the next token from one or more tokenized lines.
     pub fn get_next_token(
         &mut self,

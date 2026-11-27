@@ -165,8 +165,9 @@ machine:
   therefore preserves a configuration independently of later parsing.
   Dictionary parsing accepts a Python dictionary in insertion order, using the
   same Python-facing entry point as string and file parsing.
-  Dictionary entries become configuration text inside Rust and reuse the string
-  parser, preserving its quoting, substitution and multiline syntax.
+  Dictionary entries feed the reader one assignment at a time, without building
+  one combined configuration string. They reuse the same lexer and parser as
+  strings and files, preserving quoting, substitution and multiline syntax.
 
 * ``PreDict`` is a stateful dictionary evaluator. Its branch holds shared nodes;
   traversal frames accumulate context, content, names and dependencies.

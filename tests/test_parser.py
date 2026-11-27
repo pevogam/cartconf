@@ -1595,6 +1595,37 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(all(d["value"] == "changed" for d in self.parser.get_dicts_gen()))
         self.assertNotEqual(self.parser.steps, branch.steps)
 
+    def test_dictionary_lexer_matches_string_input(self):
+        """Dictionary lines share string lexing, including multiline values."""
+        cases = (
+            {"value": "'hello world'", "reference": "${value}", "equals": "a=b"},
+            {"value": "tabs\tand spaces  \r\n# comment\n\n// comment", "next": "ok"},
+            {"value": "start\nvariants:\n    - a:\n    - b:\n", "next": "ok"},
+            {"value": "first\n\n# comment\nbroken ?! value", "next": "unused"},
+            {"first": "ok\n\n", "second": "next\ninvalid ?! syntax"},
+            {"quoted": "'unterminated", "next": "unused"},
+        )
+        for parameters in cases:
+            with self.subTest(parameters=parameters):
+                text = "".join("%s = %s\n" % item for item in parameters.items())
+                expected = parser.Parser(cache=False)
+                try:
+                    expected.parse_str(text)
+                except (parser.ParserError, parser.LexerError, UnicodeError) as error:
+                    actual = parser.Parser(cache=False)
+                    with self.assertRaises(type(error)) as caught:
+                        actual.parse_dict(parameters)
+                    self.assertEqual(str(caught.exception), str(error))
+                    self.assertEqual(actual.steps, ())
+                else:
+                    actual = parser.Parser(cache=False)
+                    actual.parse_dict(parameters)
+                    self.assertEqual(
+                        list(actual.get_dicts_gen()), list(expected.get_dicts_gen())
+                    )
+        with self.assertRaises(UnicodeEncodeError):
+            parser.Parser(cache=False).parse_dict({"surrogate": "\ud800"})
+
     def test_parse_empty_dict(self):
         """Empty dictionaries are successful steps that leave parameters unchanged."""
         self.parser.parse_dict({})
