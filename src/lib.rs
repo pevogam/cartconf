@@ -7,7 +7,7 @@ mod lexer;
 mod filters;
 mod parser;
 
-pub use parser::{parse_dict, parse_str, parse_file, Label, Node, PreDict, Tree};
+pub use parser::{parse_dict, parse_str, parse_file, Label, Node, Params, PreDict, Tree};
 pub use tokens::{ParamKey, ParamKeyHashMapExt, ParamVal};
 
 /// Parse parametric dictionaries from a configuration file and/or string.
@@ -72,6 +72,7 @@ fn cartconf(m: &Bound<'_, PyModule>) -> PyResult<()> {
     parser_module.add_function(wrap_pyfunction!(parser::parse_str, m)?)?;
     parser_module.add_function(wrap_pyfunction!(parser::parse_file, m)?)?;
     parser_module.add_class::<parser::PreDict>()?;
+    parser_module.add_class::<parser::Params>()?;
     parser_module.add("ParserError", m.py().get_type::<parser::ParserError>())?;
 
     m.add_submodule(&tokens_module)?;

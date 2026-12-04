@@ -213,6 +213,158 @@ class TreeTest(unittest.TestCase):
             self.assertEqual(list(parsed.get_dicts_gen()), expected)
 
 
+class ParamsTest(unittest.TestCase):
+
+    def test_cached_selection_is_detached(self):
+        config = parser.Parser()
+        config.parse_str("variants:\n    - a:\n    - b:\n")
+        variants = list(config.get_params_gen())
+        self.assertTrue(all(isinstance(item, parser.Params) for item in variants))
+        variant = variants[1]
+        expected = variant.get_dict()
+        changed = variant.get_dict()
+        changed["name"] = "changed"
+        changed["dep"].append("changed")
+        variant.ctx[0].name = "changed"
+        self.assertEqual(variant.get_dict(), expected)
+        selected = config.select(variant)
+        with mock.patch.object(
+            parser, "PreDict", side_effect=AssertionError("Repeated traversal")
+        ):
+            self.assertEqual(list(selected.iter_params()), [expected])
+            self.assertIs(next(selected.get_params_gen()), variant)
+            self.assertEqual(copy.copy(selected).get_params(), expected)
+
+    def test_filters_use_saved_context(self):
+        config = parser.Parser()
+        config.parse_str(
+            "variants os:\n    - Fedora:\n    - Ubuntu:\nvariants:\n    - qcow2:\nonly Fedora\nno raw\n"
+        )
+        variant = next(config.get_params_gen())
+        with mock.patch.object(
+            parser, "PreDict", side_effect=AssertionError("Repeated traversal")
+        ):
+            self.assertTrue(variant.matches("only (os=Fedora)..qcow2\nno raw\n"))
+            self.assertFalse(variant.matches("only Ubuntu\n"))
+            self.assertFalse(variant.matches("no Fedora\n"))
+            self.assertTrue(variant.matches(""))
+        self.assertGreaterEqual(len(variant.only_filters), 2)
+        self.assertEqual(len(variant.no_filters), 1)
+        for invalid in (
+            "value = changed",
+            "variants:\n    - extra:\n",
+            "Fedora:\n    only qcow2\n",
+            "join Fedora",
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                variant.matches(invalid)
+
+    def test_duplicate_names_keep_the_exact_branch(self):
+        config = parser.Parser()
+        config.parse_str(
+            "variants:\n    - same:\n        value = first\n    - same:\n        value = second\n"
+        )
+        variant = list(config.get_params_gen())[1]
+        selected = config.select(variant)
+        selected.parse_dict({"extra": "later"})
+        dictionaries = list(selected.iter_params())
+        self.assertEqual(len(dictionaries), 1)
+        self.assertEqual(dictionaries[0]["value"], "second")
+        self.assertEqual(dictionaries[0]["extra"], "later")
+        self.assertNotIn("extra", variant.get_dict())
+        selected.parse_str("no same\n")
+        self.assertEqual(list(selected.get_dicts_gen()), [])
+        with self.assertRaises(parser.EmptyCartesianProduct):
+            next(selected.get_params_gen())
+
+    def test_joined_selections_survive_extension(self):
+        config = parser.Parser()
+        config.parse_str(
+            """
+            variants:
+                - test1:
+                    value = one
+                    suffix _s1
+                - test2:
+                    value = two
+                    suffix _s2
+            variants:
+                - a:
+                    suffix _sa
+                - b:
+                    suffix _sb
+                    join test1 test2
+            join a b
+        """
+        )
+        expected = list(config.iter_params())
+        variants = list(config.get_params_gen())
+        self.assertEqual([item.get_dict() for item in variants], expected)
+        for variant, dictionary in zip(variants, expected):
+            selected = config.select(variant)
+            selected.parse_dict({"extra": "later"})
+            self.assertEqual(
+                list(selected.iter_params()), [{**dictionary, "extra": "later"}]
+            )
+            self.assertTrue(variant.matches("only a..b\nno missing\n"))
+            self.assertEqual(
+                ".".join(str(label) for label in variant.ctx), dictionary["name"]
+            )
+
+    def test_new_variants_keep_deferred_conditions(self):
+        config = parser.Parser()
+        config.parse_str(
+            "variants:\n    - a:\n        later:\n            value = deferred\n    - b:\n"
+        )
+        selected = config.select(next(config.get_params_gen()))
+        selected.parse_str("variants:\n    - later:\n    - other:\n")
+        dictionaries = list(selected.iter_params())
+        self.assertEqual(
+            [item["name"] for item in dictionaries], ["later.a", "other.a"]
+        )
+        self.assertEqual(dictionaries[0]["value"], "deferred")
+        self.assertNotIn("value", dictionaries[1])
+
+    def test_new_join_keeps_existing_choices(self):
+        config = parser.Parser()
+        config.parse_str("variants:\n    - a:\n    - b:\n")
+        selected = config.select(list(config.get_params_gen())[1])
+        selected.parse_str(
+            "variants:\n    - first:\n    - second:\njoin first second\n"
+        )
+        self.assertEqual(
+            [item["name"] for item in selected.iter_params()], ["first.b.second.b"]
+        )
+
+    def test_changed_defaults_do_not_reuse_the_cached_dictionary(self):
+        config = parser.Parser()
+        config.parse_str("variants:\n    - @a:\n    - b:\n")
+        variant = list(config.get_params_gen())[1]
+        selected = config.select(variant)
+        selected.defaults = True
+        self.assertEqual(list(selected.get_dicts_gen()), [])
+        config.defaults = True
+        self.assertEqual(list(config.select(variant).get_dicts_gen()), [])
+        selected.defaults = False
+        with mock.patch.object(
+            parser, "PreDict", side_effect=AssertionError("Repeated traversal")
+        ):
+            self.assertEqual(selected.get_params(), variant.get_dict())
+
+    def test_unrelated_snapshot_and_empty_product(self):
+        config = parser.Parser()
+        config.parse_str("variants:\n    - a:\n")
+        variant = next(config.get_params_gen())
+        with self.assertRaises(ValueError):
+            parser.Parser().select(variant)
+        config.parse_dict({"extra": "later"})
+        with self.assertRaises(ValueError):
+            config.select(variant)
+        config.parse_str("no a\n")
+        with self.assertRaises(parser.EmptyCartesianProduct):
+            next(config.get_params_gen())
+
+
 class NodeTest(unittest.TestCase):
 
     def test_initialization(self):

@@ -26,6 +26,7 @@ Label = parser.Label
 Node = parser.Node
 Tree = parser.Tree
 PreDict = parser.PreDict
+Params = parser.Params
 
 
 class EmptyCartesianProduct(Exception):
@@ -79,6 +80,9 @@ class Parser(object):
         self.defaults = defaults
         self.expand_defaults = list(expand_defaults or [])
         self.cache = cache
+        self._selection = None
+        self._selection_ast = None
+        self._selection_options = None
 
         self.filename = filename
         if self.filename:
@@ -191,6 +195,46 @@ class Parser(object):
         self._steps += ((kind, history),)
         self._cache_keys += (key,)
 
+    def select(self, params: Params) -> "Parser":
+        """Copy this recipe with one exported result selected and cached."""
+        if not params.belongs_to(self.ast):
+            raise ValueError("Parameters belong to a different parser snapshot")
+        selected = self.__copy__()
+        selected._selection = params
+        selected._selection_ast = self.ast
+        selected._selection_options = (params.defaults, tuple(params.expand_defaults))
+        return selected
+
+    def _get_pre_dict(self) -> PreDict | None:
+        if self.ast.is_empty():
+            return None
+        pre_dict = PreDict(defaults=self.defaults, expand_defaults=self.expand_defaults)
+        if self._selection is not None:
+            pre_dict.select(self._selection)
+        return pre_dict if pre_dict.update_from_tree(self.ast) else None
+
+    def get_params_gen(self) -> Generator[Params, None, None]:
+        """Export cached variants, preserving their filter context and choices."""
+        if self._has_cached_selection():
+            yield self._selection
+            return
+        pre_dict = self._get_pre_dict()
+        if pre_dict is None:
+            raise EmptyCartesianProduct(str(self))
+        params = pre_dict.get_params()
+        if params is None:
+            raise EmptyCartesianProduct(str(self))
+        while params is not None:
+            yield params
+            params = pre_dict.get_params()
+
+    def _has_cached_selection(self) -> bool:
+        return (
+            self._selection is not None
+            and self.ast is self._selection_ast
+            and (self.defaults, tuple(self.expand_defaults)) == self._selection_options
+        )
+
     def get_dicts_gen(
         self,
         skipdups: bool = True,
@@ -200,10 +244,11 @@ class Parser(object):
 
         :returns: dictionary generator
         """
-        if self.ast.is_empty():
+        if self._has_cached_selection() and skipdups:
+            yield self._selection.get_dict()
             return
-        pre_dict = PreDict(defaults=self.defaults)
-        if not pre_dict.update_from_tree(self.ast):
+        pre_dict = self._get_pre_dict()
+        if pre_dict is None:
             return
         while True:
             d = pre_dict.get_dicts(dropsufs=True, skipdups=skipdups)
